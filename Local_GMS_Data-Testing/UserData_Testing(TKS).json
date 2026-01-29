@@ -1,0 +1,52 @@
+[
+  {
+    "_id": { "$oid": "69731163ce323eddd58af670" },
+    "name": "Aman_verma",
+    "email": "aman@gmail.com",
+    "password": "1234",
+    "profileImage": "",
+    "lastOnline": null,
+    "stories": [],
+    "__v": 0
+  },
+  {
+    "_id": { "$oid": "69731163ce323eddd58af671" },
+    "name": "Riya_sharma",
+    "email": "riya@gmail.com",
+    "password": "1234",
+    "profileImage": "",
+    "lastOnline": null,
+    "stories": [],
+    "__v": 0
+  },
+  {
+    "_id": { "$oid": "69731163ce323eddd58af672" },
+    "name": "Karan_mehta",
+    "email": "karan@gmail.com",
+    "password": "1234",
+    "profileImage": "",
+    "lastOnline": null,
+    "stories": [],
+    "__v": 0
+  },
+  {
+    "_id": { "$oid": "69731163ce323eddd58af673" },
+    "name": "Neha_singh",
+    "email": "neha@gmail.com",
+    "password": "1234",
+    "profileImage": "",
+    "lastOnline": null,
+    "stories": [],
+    "__v": 0
+  },
+  {
+    "_id": { "$oid": "69731163ce323eddd58af674" },
+    "name": "Rahul_kapoor",
+    "email": "rahul@gmail.com",
+    "password": "1234",
+    "profileImage": "",
+    "lastOnline": null,
+    "stories": [],
+    "__v": 0
+  }
+]
