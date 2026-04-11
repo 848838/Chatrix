@@ -6,10 +6,10 @@ const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const cors = require("cors");
 
-const User = require('./Modals_uiGMS-Server/User');
+const User = require('./Modals/User');
 const { Server } = require('socket.io');  // Importing Socket.IO Server
 const http = require('http');
-const Message = require('./Modals_uiGMS-Server/Message');
+const Message = require('./Modals/Message');
 
 const multer = require('multer');
 const path = require('path');
@@ -25,19 +25,16 @@ const server = http.createServer(app);
 const uploadDir = path.join('/tmp', 'uploads');
 
 // Attach Socket.IO to the server
-const io = new Server(server, {
-    cors: {
-        origin: "*",  // Allowing all origins, adjust for security in production
-        methods: ["GET", "POST"]
-    }
-});
+
+const io = new Server(server, { cors: { origin: '*' } });
+
 
 // Use middleware
 app.use(express.json());
 app.use(cors());
 
 // Connect to MongoDB
-mongoose.connect(process.env.MONGO_URI)
+mongoose.connect('mongodb://localhost:27017')
   .then(() => {
     console.log("Connected to backend server...");
   })
@@ -45,20 +42,20 @@ mongoose.connect(process.env.MONGO_URI)
     console.error("MongoDB error:", err);
   });
 
-
-// create folder only if not exists
 if (!fs.existsSync(uploadDir)) {
-    fs.mkdirSync(uploadDir, { recursive: true });
+    fs.mkdirSync(uploadDir);
 }
+// create folder only if not exists
 
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        cb(null, uploadDir);
+        cb(null, 'uploads/');
     },
     filename: (req, file, cb) => {
         const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-        cb(null, `${uniqueSuffix}-${file.originalname}`);
+        cb(null, `${uniqueSuffix}_${file.originalname}`);
     }
+    
 });
 
 const upload = multer({
@@ -70,9 +67,78 @@ const upload = multer({
         }
         cb(null, true);
     },
-    limits: { fileSize: 5 * 1024 * 1024 } // 5MB
+    limits: { fileSize: 5 * 1024 * 1024 } // 5MB limit
 });
 
+
+app.use('/uploads', express.static('uploads'));
+
+// Make io globally available
+app.set('io', io);
+// POST /mark-seen
+app.post('/mark-seen', async (req, res) => {
+  const { senderId, receiverId } = req.body;
+  try {
+    await Message.updateMany({ senderId, receiverId, seen: false }, { $set: { seen: true } });
+    // Emit real-time seen
+    io.to(senderId).emit('messageSeen', { senderId, receiverId });
+    res.json({ status: 'ok' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+const onlineUsers = {}; // userId -> socket.id
+
+io.on('connection', (socket) => {
+  console.log('User connected:', socket.id);
+
+  socket.on('userOnline', async (userId) => {
+    if (!userId) return;
+
+    socket.userId = userId;
+
+    // Track online user
+    onlineUsers[userId] = socket.id;
+
+    // Join room named after the userId
+    socket.join(userId);
+
+    // Set lastOnline to null
+    await User.findByIdAndUpdate(userId, { lastOnline: null });
+  });
+
+  socket.on('sendMessage', async (data) => {
+    const { senderId, receiverId, message, imageUri } = data;
+    try {
+      const newMessage = new Message({ senderId, receiverId, message, imageUri, timestamp: new Date() });
+      await newMessage.save();
+
+      // Emit to receiver's room
+      io.to(receiverId).emit('newMessage', {
+        _id: newMessage._id,
+        senderId,
+        receiverId,
+        message,
+        imageUri,
+        timestamp: newMessage.timestamp,
+      });
+
+      // Optionally notify sender too
+      io.to(senderId).emit('messageSentConfirmation', { status: 'ok' });
+    } catch (err) {
+      console.error(err);
+    }
+  });
+
+  socket.on('disconnect', async () => {
+    if (socket.userId) {
+      await User.findByIdAndUpdate(socket.userId, { lastOnline: new Date() });
+      delete onlineUsers[socket.userId];
+    }
+    console.log('User disconnected:', socket.id);
+  });
+});
 
 // Login route
 app.post('/login', async (req, res) => {
@@ -206,74 +272,6 @@ app.get("/recent-chats", async (req, res) => {
   }
 });
 
-io.on('connection', (socket) => {
-    console.log('A user connected:', socket.id);
-
-    socket.on('userOnline', async (userId) => {
-        if (userId) {
-            socket.userId = userId; // Store userId in the socket object
-            await User.findByIdAndUpdate(socket.userId, { lastOnline: null }); // Set lastOnline to null while they are online
-        }
-    });
-
-    socket.on('sendMessage', async (messageData) => {
-        const { senderId, receiverId, message, imageUri } = messageData;
-    
-        try {
-            // Find sender and receiver from the database
-            const sender = await User.findById(senderId).select('name profileImage');
-            const receiver = await User.findById(receiverId).select('name profileImage');
-    
-            if (!sender || !receiver) {
-                console.error('Sender or Receiver not found in database');
-                return;
-            }
-    
-            // Create new message and save it
-            const newMessage = new Message({
-                senderId,
-                receiverId,
-                message,
-                imageUri,
-                timestamp: new Date(),
-            });
-    
-            await newMessage.save();
-    
-            // Emit the message to the receiver
-            io.to(receiverId).emit('newMessage', {
-                _id: newMessage._id,
-                senderId,
-                senderName: sender.name,
-                receiverId,
-                message: newMessage.message,
-                imageUri: newMessage.imageUri,
-                profileImage: sender.profileImage,
-                timestamp: newMessage.timestamp,
-            });
-    
-            // Optionally emit confirmation to sender
-            io.to(senderId).emit('messageSentConfirmation', { status: 'Message sent successfully' });
-    
-            console.log('Message saved and sent:', newMessage);
-        } catch (error) {
-            console.error('Error handling sendMessage event:', error);
-        }
-    });
-    
-    
-
-    
-    socket.on('disconnect', async () => {
-        console.log('User disconnected:', socket.id);
-
-        if (socket.userId) {
-            // Set lastOnline when the user is truly offline
-            await User.findByIdAndUpdate(socket.userId, { lastOnline: new Date() });
-            console.log(`Updated last online for user ${socket.userId}`);
-        }
-    });
-});
 
 app.get('/user/:id', async (req, res) => {
     try {
@@ -504,7 +502,7 @@ app.put('/updateprofile', upload.single('profileImage'), async (req, res) => {
 
         // Handle profile image
         if (req.file) {
-            updateData.profileImage = `https://chatapp-serveer.vercel.app/uploads/${req.file.filename}`;
+            updateData.profileImage = `http://192.168.1.2:5000/uploads/${req.file.filename}`;
         }
 
         // Update the user in the database

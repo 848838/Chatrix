@@ -35,18 +35,18 @@ const Chat_uiPageApp_Users = ({ route }) => {
   const deleteModalRef = useRef(null);
   const navigation = useNavigation();
 
-  // Fetch current user data
+  // Fetch current user
   useEffect(() => {
     const fetchCurrentUser = async () => {
       try {
         const token = await AsyncStorage.getItem('authtoken');
         if (token) {
-          const response = await fetch('https://chatapp-serveer.vercel.app/userdata', {
+          const res = await fetch('http://192.168.1.2:5000/userdata', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token }),
           });
-          const data = await response.json();
+          const data = await res.json();
           if (data.status === 'ok') {
             setCurrentUser({ id: data.data._id, name: data.data.name });
           }
@@ -58,81 +58,100 @@ const Chat_uiPageApp_Users = ({ route }) => {
     fetchCurrentUser();
   }, []);
 
-  // Initialize socket and fetch messages
+  // Initialize socket
   useEffect(() => {
-    if (currentUser && selectedUser) {
-      socketRef.current = io('https://chatapp-serveer.vercel.app/');
-      socketRef.current.emit('userOnline', currentUser.id);
+    if (!currentUser || !selectedUser) return;
 
-      const fetchMessages = async () => {
-        try {
-          const token = await AsyncStorage.getItem('authtoken');
-          const response = await fetch(
-            `https://chatapp-serveer.vercel.app/messages?receiverId=${selectedUser.id}`,
-            {
-              method: 'GET',
-              headers: { Authorization: `Bearer ${token}` },
-            }
-          );
-          const data = await response.json();
-          if (data.messages) setMessages(data.messages);
-        } catch (error) {
-          console.error('Error fetching messages:', error);
-        } finally {
-          setLoading(false);
-        }
-      };
+    socketRef.current = io('http://192.168.1.2:5000/');
+    socketRef.current.emit('userOnline', currentUser.id);
 
-      fetchMessages();
+    // Incoming messages
+    socketRef.current.on('message', (data) => {
+      setMessages(prev => [...prev, data]);
+    });
 
-      socketRef.current.on('message', (data) => {
-        setMessages((prevMessages) => [...prevMessages, data]);
-      });
+    // Messages seen updates
+ socketRef.current.on('messageSeen', ({ senderId, receiverId }) => {
+  setMessages(prev =>
+    prev.map(msg =>
+      msg.senderId === currentUser.id && msg.receiverId === senderId
+        ? { ...msg, seen: true }
+        : msg
+    )
+  );
+});
 
-      return () => {
-        socketRef.current.disconnect();
-      };
-    }
+
+    return () => socketRef.current.disconnect();
   }, [currentUser, selectedUser]);
 
-  // Update navigation header with last online status
+  // Fetch messages
+  useEffect(() => {
+    if (!currentUser || !selectedUser) return;
+    const fetchMessages = async () => {
+      try {
+        const token = await AsyncStorage.getItem('authtoken');
+        const res = await fetch(
+          `http://192.168.1.2:5000/messages?receiverId=${selectedUser.id}`,
+          { method: 'GET', headers: { Authorization: `Bearer ${token}` } }
+        );
+        const data = await res.json();
+        if (data.messages) setMessages(data.messages);
+      } catch (error) {
+        console.error('Error fetching messages:', error);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchMessages();
+  }, [currentUser, selectedUser]);
+
+  // Mark unseen messages as seen
+  useEffect(() => {
+    if (!currentUser || !selectedUser || !socketRef.current) return;
+
+    const unseen = messages.filter(msg => msg.senderId === selectedUser.id && !msg.seen);
+    if (!unseen.length) return;
+
+    (async () => {
+      try {
+        const token = await AsyncStorage.getItem('authtoken');
+        await fetch('http://192.168.1.2:5000/mark-seen', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ senderId: selectedUser.id, receiverId: currentUser.id }),
+        });
+
+        setMessages(prev =>
+          prev.map(msg =>
+            msg.senderId === selectedUser.id ? { ...msg, seen: true } : msg
+          )
+        );
+
+        socketRef.current.emit('messageSeen', {
+          senderId: selectedUser.id,
+          receiverId: currentUser.id,
+        });
+      } catch (err) {
+        console.error('Error marking seen:', err);
+      }
+    })();
+  }, [messages, currentUser, selectedUser]);
+
+  // Update header
   useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: '',
       headerLeft: () => (
         <View style={{ flexDirection: 'row', alignSelf: 'center' }}>
-          <TouchableOpacity
-            onPress={() => navigation.navigate('Main', { user: selectedUser })}
-            style={{ marginRight: 10 }}
-          >
-            <Ionicons
-              name="return-down-back"
-              size={30}
-              style={{ marginTop: 9, marginLeft: 10 }}
-              color="black"
-            />
+          <TouchableOpacity onPress={() => navigation.navigate('Main', { user: selectedUser })} style={{ marginRight: 10 }}>
+            <Ionicons name="return-down-back" size={30} style={{ marginTop: 9, marginLeft: 10 }} color="black" />
           </TouchableOpacity>
-          <Image
-            style={{ width: 45, height: 45, borderRadius: 40 }}
-            source={{ uri: selectedUser.profileImage }}
-          />
+          <Image style={{ width: 45, height: 45, borderRadius: 40 }} source={{ uri: selectedUser.profileImage }} />
           <View>
-            <TouchableOpacity
-              onPress={() =>
-                navigation.navigate('Chat_uiPageApp_OtherUsers', {
-                  id: selectedUser.id,
-                  name: selectedUser.name,
-                  profileImage: selectedUser.profileImage,
-                  profession: selectedUser.profession,
-                  imageUri: selectedUser.imageUri,
-                  selectedUser: selectedUser,
-                  lastOnline: lastOnline,
-                })
-              }
-            >
-              <Text style={{ fontWeight: 'bold', fontSize: 18, marginTop: 1, marginLeft: 10 }}>
-                {selectedUser.name}
-              </Text>
+            <TouchableOpacity onPress={() =>
+              navigation.navigate('Chat_uiPageApp_OtherUsers', { ...selectedUser, lastOnline })}>
+              <Text style={{ fontWeight: 'bold', fontSize: 18, marginTop: 1, marginLeft: 10 }}>{selectedUser.name}</Text>
               <Text style={{ fontSize: 14, color: 'green', marginLeft: 10, marginBottom: 10 }}>
                 {lastOnline ? `Last online: ${lastOnline}` : 'Online'}
               </Text>
@@ -143,58 +162,36 @@ const Chat_uiPageApp_Users = ({ route }) => {
     });
   }, [selectedUser, lastOnline]);
 
-  // Scroll to bottom when new messages arrive
+  // Scroll to bottom
   useEffect(() => {
     if (messages.length > 0 && flatListRef.current) {
-      setTimeout(() => {
-        flatListRef.current.scrollToEnd({ animated: true });
-      }, 100);
+      flatListRef.current.scrollToEnd({ animated: true });
     }
   }, [messages]);
 
-  // Pick image from camera or gallery
+  // Pick image
   const pickImage = async (source) => {
     try {
-      let permissionResult;
-      if (source === 'camera') {
-        permissionResult = await ImagePicker.requestCameraPermissionsAsync();
-      } else {
-        permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      }
+      const permissionResult =
+        source === 'camera'
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
 
-      if (!permissionResult.granted) {
-        return alert(`Permission denied! You need to allow ${source} access to continue.`);
-      }
+      if (!permissionResult.granted) return alert(`Permission denied for ${source}!`);
 
-      let result;
-      if (source === 'camera') {
-        result = await ImagePicker.launchCameraAsync({
-          mediaTypes: ImagePicker.MediaTypeOptions.Images,
-          allowsEditing: true,
-          quality: 0.5,
-          maxWidth: 800,
-          maxHeight: 800,
-        });
-      } else {
-        result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ImagePicker.MediaTypeOptions.Images,
-          allowsEditing: true,
-          quality: 0.5,
-          maxWidth: 800,
-          maxHeight: 800,
-        });
-      }
+      const result =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsEditing: true, quality: 0.5, maxWidth: 800, maxHeight: 800 })
+          : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsEditing: true, quality: 0.5, maxWidth: 800, maxHeight: 800 });
 
-      if (!result.canceled) {
-        setImage(result.assets[0].uri);
-      }
-    } catch (error) {
-      console.log('ImagePicker error:', error);
-      alert('Something went wrong while opening the camera/gallery');
+      if (!result.canceled) setImage(result.assets[0].uri);
+    } catch (err) {
+      console.error('Image picker error:', err);
+      alert('Failed to open camera/gallery');
     }
   };
 
-  // Send message with optional image
+  // Send message
   const sendMessage = async () => {
     if (!message.trim() && !image) return;
 
@@ -202,35 +199,23 @@ const Chat_uiPageApp_Users = ({ route }) => {
     formData.append('senderId', currentUser.id);
     formData.append('receiverId', selectedUser.id);
     formData.append('message', message);
-
     if (image) {
       const filename = image.split('/').pop();
       const match = /\.(\w+)$/.exec(filename);
-      const type = match ? `image/${match[1]}` : `image/jpeg`;
-
-      formData.append('image', {
-        uri: Platform.OS === 'android' ? image : image.replace('file://', ''),
-        name: filename,
-        type,
-      });
+      const type = match ? `image/${match[1]}` : 'image/jpeg';
+      formData.append('image', { uri: Platform.OS === 'android' ? image : image.replace('file://', ''), name: filename, type });
     }
 
     try {
       const token = await AsyncStorage.getItem('authtoken');
-      const response = await fetch('https://chatapp-serveer.vercel.app/sendMessageWithImage', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      });
-      const data = await response.json();
+      const res = await fetch('http://192.168.1.2:5000/sendMessageWithImage', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: formData });
+      const data = await res.json();
       if (data.status === 'ok') {
         setMessage('');
         setImage(null);
-      } else {
-        console.error('Failed to send message:', data.message);
-      }
-    } catch (error) {
-      console.error('Error sending message:', error);
+      } else console.error('Send message failed:', data.message);
+    } catch (err) {
+      console.error('Send message error:', err);
     }
   };
 
@@ -238,154 +223,83 @@ const Chat_uiPageApp_Users = ({ route }) => {
   const deleteMessage = async (messageId) => {
     try {
       const token = await AsyncStorage.getItem('authtoken');
-      const response = await fetch(`https://chatapp-serveer.vercel.app/messages/${messageId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await response.json();
-      if (data.status === 'ok') {
-        setMessages((prev) => prev.filter((msg) => msg._id !== messageId));
-        closeDeleteModal();
-      } else {
-        console.error('Failed to delete message:', data.message);
-      }
-    } catch (error) {
-      console.error('Error deleting message:', error);
+      const res = await fetch(`http://192.168.1.2:5000/messages/${messageId}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+      const data = await res.json();
+      if (data.status === 'ok') setMessages(prev => prev.filter(msg => msg._id !== messageId));
+      closeDeleteModal();
+    } catch (err) {
+      console.error('Delete message error:', err);
       closeDeleteModal();
     }
   };
 
-  // Fetch last online status
+  // Fetch last online
   useEffect(() => {
-    const fetchUserStatus = async () => {
+    const fetchStatus = async () => {
       try {
-        const response = await fetch(`https://chatapp-serveer.vercel.app/user/${selectedUser.id}`);
-        const data = await response.json();
+        const res = await fetch(`http://192.168.1.2:5000/user/${selectedUser.id}`);
+        const data = await res.json();
         setLastOnline(data.lastOnline ? moment(data.lastOnline).fromNow() : 'Online');
-      } catch (error) {
-        console.error('Error fetching user status:', error);
+      } catch (err) {
+        console.error('Fetch status error:', err);
       }
     };
-    fetchUserStatus();
-    const interval = setInterval(fetchUserStatus, 5000);
+    fetchStatus();
+    const interval = setInterval(fetchStatus, 5000);
     return () => clearInterval(interval);
   }, [selectedUser]);
 
-  // Open & close delete modal
-  const openDeleteModal = (message) => {
-    setSelectedMessage(message);
-    deleteModalRef.current?.open();
-  };
-  const closeDeleteModal = () => {
-    deleteModalRef.current?.close();
-  };
+  const openDeleteModal = (msg) => { setSelectedMessage(msg); deleteModalRef.current?.open(); };
+  const closeDeleteModal = () => deleteModalRef.current?.close();
 
-  // Render message
   const renderMessage = ({ item }) => {
     const isCurrentUser = item.senderId === currentUser.id;
     return (
-      <View
-        style={[
-          styles.messageContainer,
-          isCurrentUser ? styles.currentUserContainer : styles.otherUserContainer,
-        ]}
-      >
-        {!isCurrentUser && (
-          <Image source={{ uri: item.profileImage || 'default.jpg' }} style={styles.profileImage} />
-        )}
-        <TouchableOpacity
-          onLongPress={() => openDeleteModal(item)}
-          style={[styles.messageBubble, isCurrentUser ? styles.currentUserBubble : styles.otherUserBubble]}
-        >
+      <View style={[styles.messageContainer, isCurrentUser ? styles.currentUserContainer : styles.otherUserContainer]}>
+        {!isCurrentUser && <Image source={{ uri: item.profileImage || 'default.jpg' }} style={styles.profileImage} />}
+        <TouchableOpacity onLongPress={() => openDeleteModal(item)} style={[styles.messageBubble, isCurrentUser ? styles.currentUserBubble : styles.otherUserBubble]}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             {item.imageUri && <Image source={{ uri: item.imageUri }} style={{ height: 200, width: 200 }} />}
             {item.message && <Text style={styles.messageText}>{item.message}</Text>}
           </View>
-          <Text style={{ color: 'black', marginTop: 10, marginBottom: 1 }}>
-            {moment(item.timestamp).format('h:mm A')}
-          </Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5 }}>
+            <Text style={{ color: 'black', fontSize: 12 }}>{moment(item.timestamp).format('h:mm A')}</Text>
+            {isCurrentUser && <Text style={{ color: item.seen ? 'green' : 'gray', fontSize: 12 }}>{item.seen ? 'Seen' : 'Sent'}</Text>}
+          </View>
         </TouchableOpacity>
       </View>
     );
   };
 
-  if (loading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#007bff" />
-      </View>
-    );
-  }
+  if (loading) return <View style={styles.loadingContainer}><ActivityIndicator size="large" color="#007bff" /></View>;
 
   return (
     <View style={styles.container}>
       {messages.length === 0 ? (
-        <View style={styles.emptyMessageContainer}>
-          <Text style={styles.emptyMessageText}>No chats yet! Start the conversation</Text>
-        </View>
+        <View style={styles.emptyMessageContainer}><Text style={styles.emptyMessageText}>No chats yet! Start the conversation</Text></View>
       ) : (
-        <FlatList
-          data={messages}
-          ref={flatListRef}
-          keyExtractor={(item) => item._id}
-          renderItem={renderMessage}
-          onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
-          onLayout={() => flatListRef.current?.scrollToEnd({ animated: true })}
-          style={{ flex: 1 }}
-        />
+        <FlatList data={messages} ref={flatListRef} keyExtractor={item => item._id} renderItem={renderMessage} onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })} onLayout={() => flatListRef.current?.scrollToEnd({ animated: true })} style={{ flex: 1 }} />
       )}
 
       {image && (
         <View style={styles.imagePreviewContainer}>
           <Image source={{ uri: image }} style={styles.imagePreview} />
-          <TouchableOpacity onPress={() => setImage(null)} style={styles.closeButton}>
-            <MaterialCommunityIcons name="close" size={24} color="white" />
-          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setImage(null)} style={styles.closeButton}><MaterialCommunityIcons name="close" size={24} color="white" /></TouchableOpacity>
         </View>
       )}
 
       <View style={styles.inputContainer}>
-        <TextInput
-          style={styles.input}
-          placeholder="Type a message..."
-          value={message}
-          onChangeText={setMessage}
-        />
-
-        <TouchableOpacity onPress={() => pickImage('gallery')} style={styles.camera}>
-          <MaterialCommunityIcons name="image" size={24} color="white" />
-        </TouchableOpacity>
-
-        <TouchableOpacity onPress={() => pickImage('camera')} style={styles.camera}>
-          <MaterialCommunityIcons name="camera" size={24} color="white" />
-        </TouchableOpacity>
-
-        <TouchableOpacity onPress={sendMessage} style={styles.sendButton}>
-          <MaterialCommunityIcons name="send" size={24} color="white" />
-        </TouchableOpacity>
+        <TextInput style={styles.input} placeholder="Type a message..." value={message} onChangeText={setMessage} />
+        <TouchableOpacity onPress={() => pickImage('gallery')} style={styles.camera}><MaterialCommunityIcons name="image" size={24} color="white" /></TouchableOpacity>
+        <TouchableOpacity onPress={() => pickImage('camera')} style={styles.camera}><MaterialCommunityIcons name="camera" size={24} color="white" /></TouchableOpacity>
+        <TouchableOpacity onPress={sendMessage} style={styles.sendButton}><MaterialCommunityIcons name="send" size={24} color="white" /></TouchableOpacity>
       </View>
 
-      {/* Modalize Delete Modal */}
-      <Modalize
-        ref={deleteModalRef}
-        snapPoint={180}
-        modalHeight={250}
-        adjustToContentHeight={true}
-        handleStyle={{ backgroundColor: '#ccc', width: 80, alignSelf: 'center' }}
-      >
+      <Modalize ref={deleteModalRef} snapPoint={180} adjustToContentHeight handleStyle={{ backgroundColor: '#ccc', width: 80, alignSelf: 'center' }}>
         <View style={{ padding: 20, alignItems: 'center' }}>
-          <Text style={{ fontSize: 18, fontWeight: 'bold', marginBottom: 20 }}>
-            Are you sure you want to delete this message?
-          </Text>
+          <Text style={{ fontSize: 18, fontWeight: 'bold', marginBottom: 20 }}>Are you sure you want to delete this message?</Text>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', width: '60%' }}>
-            <Button
-              title="Delete"
-              color="red"
-              onPress={() => {
-                deleteMessage(selectedMessage._id);
-                closeDeleteModal();
-              }}
-            />
+            <Button title="Delete" color="red" onPress={() => { deleteMessage(selectedMessage._id); closeDeleteModal(); }} />
             <Button title="Cancel" onPress={closeDeleteModal} />
           </View>
         </View>

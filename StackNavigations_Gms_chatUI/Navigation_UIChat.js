@@ -7,7 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons, Entypo, AntDesign } from '@expo/vector-icons';
 
 import Login_UserCredentials from '../Authentications_Gms_chatUI/Login_UserCredentials';
-import New_UserCredentials from '../Authentications_Gms_chatUI/New_UserCredentials';
+
 
 import Chat_uiPageApp_Users from '../Component_Gms_chatUI/Chat_uiPageApp_Users';
 import Chat_uiPageApp_OtherUsers from '../Component_Gms_chatUI/Chat_uiPageApp_OtherUsers';
@@ -29,7 +29,7 @@ const BottomTabNavigator = () => {
   const fetchUserData = async () => {
     try {
       const token = await AsyncStorage.getItem('authtoken');
-      const response = await axios.post('https://chatapp-serveer.vercel.app//userdata', { token });
+      const response = await axios.post('http://192.168.1.2:5000/userdata', { token });
       setProfileImage(response.data.data.profileImage);
     } catch (error) {
       console.error('Error fetching user data:', error.message);
@@ -123,7 +123,7 @@ const StackNavigations_Gms_chatUI = () => {
         screenOptions={{ headerShown: true }}
       >
         <Stack.Screen name="Login_UserCredentials" component={Login_UserCredentials} />
-        <Stack.Screen name="New_UserCredentials" component={New_UserCredentials} />
+  
         <Stack.Screen name="Chatuser" component={Chat_uiPageApp_Users} />
         <Stack.Screen name="Chat_uiPageApp_OtherUsers" component={Chat_uiPageApp_OtherUsers} />
        

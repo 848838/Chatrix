@@ -11,14 +11,18 @@ import {
   TouchableWithoutFeedback,
   RefreshControl,
   ActivityIndicator,
+  Animated,
+  Easing,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import io from 'socket.io-client';
-import { Entypo } from '@expo/vector-icons';
+import { Entypo, MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 
 const Main_uiPageApp = () => {
+  const [recentUsers, setRecentUsers] = useState([]);
+  const [suggestedUsers, setSuggestedUsers] = useState([]);
   const [users, setUsers] = useState([]);
   const [stories, setStories] = useState([]);
   const [selectedStory, setSelectedStory] = useState(null);
@@ -32,7 +36,29 @@ const Main_uiPageApp = () => {
   const navigation = useNavigation();
   const socketRef = useRef(null);
 
-  // 🔹 Load seen stories on app start
+  // Pulse animation for unread badge
+  const pulseAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 1000,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: false,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 0,
+          duration: 1000,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: false,
+        }),
+      ])
+    ).start();
+  }, []);
+
+  // 🔹 Load seen stories
   useEffect(() => {
     loadSeenStories();
   }, []);
@@ -48,9 +74,9 @@ const Main_uiPageApp = () => {
 
   // 🔹 Socket for stories + chat
   useEffect(() => {
-    socketRef.current = io('https://chatapp-serveer.vercel.app/');
+    socketRef.current = io('http://192.168.1.2:5000/');
 
-    // 🔹 STORY SOCKET
+    // STORY SOCKET
     socketRef.current.on('newStory', (newStory) => {
       setSeenStories((prev) => {
         const updated = prev.filter(id => id !== newStory.userId);
@@ -72,33 +98,46 @@ const Main_uiPageApp = () => {
       });
     });
 
-    // 🔹 CHAT SOCKET
+    // CHAT SOCKET
     socketRef.current.on("newMessage", (message) => {
       setUsers((prev) => {
-        let updated = prev.map(u =>
-          u._id === message.senderId || u._id === message.receiverId
-            ? {
-                ...u,
-                isRecent: true,
-                lastMessage: message.text,
-                lastTime: message.createdAt,
-              }
-            : u
-        );
+        return prev.map(u => {
+          if (u._id === message.senderId || u._id === message.receiverId) {
+            const isForMe = message.receiverId === currentUser.id;
 
-        // Move active user to top
-        const activeUser = updated.find(
-          u => u._id === message.senderId || u._id === message.receiverId
-        );
-        const others = updated.filter(
-          u => u._id !== message.senderId && u._id !== message.receiverId
-        );
-        return activeUser ? [activeUser, ...others] : prev;
+            return {
+              ...u,
+              isRecent: false,
+              lastMessage: message.text,
+              lastTime: message.createdAt,
+              lastSenderId: message.senderId,
+              seen: false, // VERY IMPORTANT
+              unreadCount: isForMe
+                ? (u.unreadCount || 0) + 1
+                : u.unreadCount || 0,
+            };
+          }
+          return u;
+        });
       });
     });
 
+    // MESSAGE SEEN SOCKET
+    socketRef.current.on("messageSeen", ({ senderId, receiverId }) => {
+      if (!currentUser) return;
+      if (receiverId !== currentUser.id) return;
+
+      setUsers(prev =>
+        prev.map(u =>
+          u._id === senderId
+            ? { ...u, seen: true, unreadCount: 0 }
+            : u
+        )
+      );
+    });
+
     return () => socketRef.current.disconnect();
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
     fetchCurrentUser();
@@ -109,7 +148,7 @@ const Main_uiPageApp = () => {
   const fetchCurrentUser = async () => {
     try {
       const token = await AsyncStorage.getItem('authtoken');
-      const response = await fetch('https://chatapp-serveer.vercel.app/userdata', {
+      const response = await fetch('http://192.168.1.2:5000/userdata', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token }),
@@ -133,34 +172,34 @@ const Main_uiPageApp = () => {
       setRefreshing(true);
       const token = await AsyncStorage.getItem("authtoken");
 
-      const recentRes = await fetch("https://chatapp-serveer.vercel.app/recent-chats", {
+      const recentRes = await fetch("http://192.168.1.2:5000/recent-chats", {
         headers: { Authorization: `Bearer ${token}` },
       });
       const recentData = await recentRes.json();
-      const recentUsers = recentData.status === "ok" ? recentData.users : [];
-      const recentIds = new Set(recentUsers.map(u => u._id.toString()));
+      const recentUsersData = recentData.status === "ok" ? recentData.users : [];
+      const recentIds = new Set(recentUsersData.map(u => u._id.toString()));
 
-      const allRes = await fetch("https://chatapp-serveer.vercel.app/users", {
+      const allRes = await fetch("http://192.168.1.2:5000/users", {
         headers: { Authorization: `Bearer ${token}` },
       });
       const allData = await allRes.json();
-      const newUsers = allData.users.filter(u => !recentIds.has(u._id.toString()));
+      const newUsersData = allData.users.filter(u => !recentIds.has(u._id.toString()));
 
-      const taggedRecent = recentUsers.map(u => ({
+      const formattedRecent = recentUsersData.map(u => ({
         ...u,
-        isRecent: true,
-        lastMessage: u.lastMessage || "Tap to chat",
-        lastTime: u.lastTime || null,
+        unreadCount: u.unreadCount || 0,
+        seen: u.seen || false,
       }));
 
-      const taggedNew = newUsers.map(u => ({
+      const formattedSuggested = newUsersData.map(u => ({
         ...u,
-        isRecent: false,
-        lastMessage: "Tap to chat",
-        lastTime: null,
+        unreadCount: 0,
+        seen: true,
       }));
 
-      setUsers([...taggedRecent, ...taggedNew]);
+      setRecentUsers(formattedRecent);
+      setSuggestedUsers(formattedSuggested);
+
     } catch (e) {
       console.log("fetch users error", e);
     } finally {
@@ -169,10 +208,11 @@ const Main_uiPageApp = () => {
     }
   };
 
+
   const fetchStories = async () => {
     try {
       const token = await AsyncStorage.getItem('authtoken');
-      const response = await fetch('https://chatapp-serveer.vercel.app/stories', {
+      const response = await fetch('http://192.168.1.2:5000/stories', {
         headers: { Authorization: `Bearer ${token}` },
       });
 
@@ -216,7 +256,7 @@ const Main_uiPageApp = () => {
 
       const token = await AsyncStorage.getItem('authtoken');
 
-      const response = await fetch('https://chatapp-serveer.vercel.app/stories', {
+      const response = await fetch('http://192.168.1.2:5000/stories', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
         body: formData,
@@ -241,8 +281,37 @@ const Main_uiPageApp = () => {
 
   const handleSelectUser = (user) => {
     AsyncStorage.setItem('recentUserId', user.id);
+
+    // Reset unread count locally and mark as seen
+    setUsers(prev =>
+      prev.map(u =>
+        u._id === user.id ? { ...u, unreadCount: 0, seen: true } : u
+      )
+    );
+
+    // Emit messageSeen event to server
+    socketRef.current?.emit("messageSeen", {
+      senderId: user.id,
+      receiverId: currentUser.id,
+    });
+
     navigation.navigate('Chatuser', { selectedUser: user });
   };
+
+  useEffect(() => {
+    socketRef.current = io('http://192.168.1.2:5000/');
+
+    socketRef.current.on("onlineUsers", (onlineUserIds) => {
+      setUsers(prev =>
+        prev.map(u => ({
+          ...u,
+          isOnline: onlineUserIds.includes(u._id),
+        }))
+      );
+    });
+
+    return () => socketRef.current.disconnect();
+  }, []);
 
   const formatTime = (time) => {
     if (!time) return "";
@@ -294,107 +363,165 @@ const Main_uiPageApp = () => {
 
   const myStory = stories.find(s => s.userId === currentUser?.id);
   const hasNewMyStory = myStory && !seenStories.includes(currentUser?.id);
+  const totalUnread = recentUsers.reduce(
+    (sum, user) => sum + (user.unreadCount || 0),
+    0
+  );
+  const renderUserItem = (item) => (
+    <TouchableOpacity
+      onPress={() =>
+        handleSelectUser({
+          id: item._id,
+          name: item.name,
+          profileImage: item.profileImage,
+        })
+      }
+    >
+      <View style={styles.userContainer}>
+        <Image source={{ uri: item.profileImage }} style={styles.userImage} />
+        <View style={styles.userInfo}>
+          <Text style={styles.userName}>{item.name}</Text>
+          <Text style={styles.lastMessage}>{item.lastMessage || "Say Hi 👋"}</Text>
+        </View>
+        {item.unreadCount > 0 && (
+          <View style={styles.unreadBadge}>
+            <Text style={styles.unreadText}>{item.unreadCount}</Text>
+          </View>
+        )}
+      </View>
+    </TouchableOpacity>
+  );
+
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* STORY MODAL */}
-      <Modal visible={storyModalVisible} transparent animationType="fade">
-        <TouchableWithoutFeedback onPress={nextStory}>
-          <View style={styles.modalBackground}>
-            {selectedStory && fullScreenImage && (
-              <SafeAreaView>
-                <View style={styles.userInfoModal}>
-                  <Image source={{ uri: selectedStory.profileImage }} style={styles.modalProfile} />
-                  <Text style={styles.modalName}>{selectedStory.name}</Text>
-                </View>
-                <Image source={{ uri: fullScreenImage }} style={styles.fullImage} />
-              </SafeAreaView>
-            )}
+    <View style={{ flex: 1, backgroundColor: '#c163f3ff' }}>
+      <SafeAreaView>
+        <View style={styles.header}>
+          <View style={styles.profileWrapper}>
+            <Image
+              source={{ uri: currentUser?.profileImage }}
+              style={[
+                styles.profileImage,
+                hasNewMyStory && { borderColor: '#25D366', borderWidth: 3 },
+                !hasNewMyStory && { borderColor: '#ddd', borderWidth: 1 },
+              ]}
+            />
+            <TouchableOpacity style={styles.plusButton} onPress={pickImage}>
+              <Entypo name="plus" color="white" size={16} />
+            </TouchableOpacity>
           </View>
-        </TouchableWithoutFeedback>
-      </Modal>
 
-      {/* HEADER */}
-      <View style={styles.header}>
-        <View style={styles.profileWrapper}>
-          <Image
-            source={{ uri: currentUser?.profileImage }}
-            style={[
-              styles.profileImage,
-              hasNewMyStory && { borderColor: '#25D366', borderWidth: 3 },
-              !hasNewMyStory && { borderColor: '#ddd', borderWidth: 1 },
-            ]}
+          <FlatList
+            data={stories.filter(s => s.userId !== currentUser?.id)}
+            extraData={[stories, seenStories]}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyExtractor={(item) => item.userId}
+            renderItem={({ item }) => {
+              if (!item.stories || item.stories.length === 0) return null;
+              const hasNewStory = !seenStories.includes(item.userId);
+              return (
+                <TouchableOpacity onPress={() => openStory(item)}>
+                  <Image
+                    source={{ uri: item.profileImage }}
+                    style={[
+                      styles.storyImage,
+                      hasNewStory && { borderColor: '#25D366', borderWidth: 3 },
+                      !hasNewStory && { borderColor: '#ddd', borderWidth: 1 },
+                    ]}
+                  />
+                </TouchableOpacity>
+              );
+            }}
           />
-          <TouchableOpacity style={styles.plusButton} onPress={pickImage}>
-            <Entypo name="plus" color="white" size={16} />
-          </TouchableOpacity>
         </View>
+      </SafeAreaView>
 
-        <FlatList
-          data={stories.filter(s => s.userId !== currentUser?.id)}
-          extraData={[stories, seenStories]}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyExtractor={(item) => item.userId}
-          renderItem={({ item }) => {
-            const hasNewStory = !seenStories.includes(item.userId);
-            return (
-              <TouchableOpacity onPress={() => openStory(item)}>
-                <Image
-                  source={{ uri: item.profileImage }}
-                  style={[
-                    styles.storyImage,
-                    hasNewStory && { borderColor: '#25D366', borderWidth: 3 },
-                    !hasNewStory && { borderColor: '#ddd', borderWidth: 1 },
-                  ]}
-                />
-              </TouchableOpacity>
-            );
-          }}
-        />
-      </View>
-
-      {/* USERS */}
-      <FlatList
-        data={users}
-        keyExtractor={(item) => item._id}
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            onPress={() => handleSelectUser({
-              id: item._id,
-              name: item.name,
-              profileImage: item.profileImage,
-              profession: item.profession,
-              hobby: item.hobby
-            })}
-          >
-            <View style={styles.userContainer}>
-              <Image source={{ uri: item.profileImage }} style={styles.userImage} />
-              <View style={styles.userInfo}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                  <Text style={styles.userName}>{item.name}</Text>
-                  {item.lastTime && <Text style={styles.timeText}>{formatTime(item.lastTime)}</Text>}
-                </View>
-                <Text style={[styles.lastMessage, item.isRecent && { fontWeight: '600' }]} numberOfLines={1}>
-                  {item.lastMessage}
-                </Text>
-              </View>
+      <SafeAreaView style={styles.container}>
+        {/* STORY MODAL */}
+        <Modal visible={storyModalVisible} transparent animationType="fade">
+          <TouchableWithoutFeedback onPress={nextStory}>
+            <View style={styles.modalBackground}>
+              {selectedStory && fullScreenImage && (
+                <SafeAreaView>
+                  <View style={styles.userInfoModal}>
+                    <Image source={{ uri: selectedStory.profileImage }} style={styles.modalProfile} />
+                    <Text style={styles.modalName}>{selectedStory.name}</Text>
+                  </View>
+                  <Image source={{ uri: fullScreenImage }} style={styles.fullImage} />
+                </SafeAreaView>
+              )}
             </View>
-          </TouchableOpacity>
-        )}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={fetchUsers} />
-        }
-      />
-    </SafeAreaView>
+          </TouchableWithoutFeedback>
+        </Modal>
+
+        {/* USERS */}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingHorizontal: 13 }}>
+          <Text style={{ fontSize: 22, fontWeight: 'bold', marginLeft: 15, marginBottom: 10, color: '#111', paddingLeft: 10 }}>
+            Chated Users
+          </Text>
+
+          {totalUnread > 0 && (
+            <View style={{ backgroundColor: '#b642f5', borderRadius: 20, padding: 4 }}>
+              <Text style={{ color: 'white', padding: 5 }}>
+                New Messages ({totalUnread})
+              </Text>
+            </View>
+          )}
+        </View>
+        <View>
+<FlatList
+  data={recentUsers}
+  keyExtractor={(item) => item._id}
+  refreshControl={
+    <RefreshControl refreshing={refreshing} onRefresh={fetchUsers} />
+  }
+  renderItem={({ item }) => renderUserItem(item)}
+/>
+
+{/* SUGGESTED USERS */}
+{suggestedUsers.length > 0 && (
+  <>
+              <Text style={{ fontSize: 22, fontWeight: 'bold', marginLeft: 15, marginBottom: 10, color: '#111', paddingLeft: 10 }}>
+            Suggestions 
+          </Text>
+
+<FlatList
+  data={recentUsers}
+  keyExtractor={(item) => item._id}
+  refreshControl={
+    <RefreshControl refreshing={refreshing} onRefresh={fetchUsers} />
+  }
+  renderItem={({ item }) => renderUserItem(item)}
+  ListFooterComponent={
+    suggestedUsers.length > 0 && (
+      <>
+ 
+        {suggestedUsers
+          .filter(u => u._id !== currentUser?.id)
+          .map(user => (
+            <View key={user._id}>{renderUserItem(user)}</View>
+          ))}
+      </>
+    )
+  }
+/>
+
+  </>
+)}
+
+
+        </View>
+      </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  loader: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f7f9fc' },
-  container: { flex: 1, backgroundColor: '#f7f9fc' },
+  loader: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#3e4857ff' },
+  container: { flex: 1, backgroundColor: '#e5e5e5ff', borderTopEndRadius: 50, borderTopStartRadius: 50, marginTop: 30 },
 
-  header: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 10, backgroundColor: '#ffffff', borderBottomWidth: 1, borderBottomColor: '#e6e9ef' },
+  header: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 10, backgroundColor: '#c163f3ff' },
 
   profileWrapper: { marginLeft: 10, marginRight: 12, position: 'relative' },
   profileImage: { width: 78, height: 78, borderRadius: 39, borderColor: '#ddd' },
@@ -403,12 +530,72 @@ const styles = StyleSheet.create({
 
   storyImage: { width: 68, height: 68, borderRadius: 34, marginLeft: 10 },
 
-  userContainer: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 15, backgroundColor: '#ffffff', marginHorizontal: 10, marginVertical: 6, borderRadius: 12, elevation: 2 },
+
+
+  leftUnreadWrapper: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    backgroundColor: '#25D366', // green like WhatsApp
+    borderRadius: 12,
+  },
+  userContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 15,
+    backgroundColor: '#e5e5e5ff',
+    marginHorizontal: 10,
+    marginVertical: 6,
+    borderRadius: 12,
+  },
+
+  leftUnreadWrapper: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12, // increase spacing from profile
+    paddingHorizontal: 8, // more space for text
+    paddingVertical: 3,
+    backgroundColor: '#25D366',
+    borderRadius: 15, // more rounded
+    minWidth: 60, // ensures text fits
+  },
+
+  leftUnreadText: {
+    color: 'white',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+
+
+  userContainer: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 15, backgroundColor: '#e5e5e5ff', marginHorizontal: 10, marginVertical: 6, borderRadius: 12, },
   userImage: { width: 48, height: 48, borderRadius: 24, marginRight: 12 },
   userInfo: { flex: 1 },
 
-  userName: { fontSize: 17, fontWeight: '600', color: '#111' },
-  lastMessage: { color: '#555', marginTop: 2 },
+  userName: { fontSize: 17, fontWeight: '600', color: '#111', paddingLeft: 10 },
+  lastMessage: { color: '#555', marginTop: 2, paddingLeft: 10 },
+
+  unreadBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    backgroundColor: '#ff3b30',
+    borderRadius: 10,
+    width: 20,
+    height: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#ff3b30',
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 5,
+  },
+  unreadText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '600',
+  },
 
   modalBackground: { flex: 1, backgroundColor: '#000', justifyContent: 'center' },
   fullImage: { width: '100%', height: '100%', resizeMode: 'contain' },

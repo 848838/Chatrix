@@ -17,7 +17,7 @@ const Profile = () => {
         const fetchUserData = async () => {
             try {
                 const token = await AsyncStorage.getItem('authtoken');
-                const response = await fetch('https://chatapp-serveer.vercel.app//userdata', {
+                const response = await fetch('http://192.168.1.2:5000/userdata', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ token }),
@@ -79,7 +79,7 @@ const Profile = () => {
                 });
             }
 
-            const response = await fetch('https://chatapp-serveer.vercel.app//updateProfile', {
+            const response = await fetch('http://192.168.1.2:5000/updateProfile', {
                 method: 'PUT',
                 headers: {
                     Authorization: `Bearer ${token}`,

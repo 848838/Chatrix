@@ -21,7 +21,7 @@ const Chat_uiPageApp_OtherUsers = ({ route }) => {
   useEffect(() => {
     const fetchUserStatus = async () => {
       try {
-        const response = await fetch(`https://chatapp-serveer.vercel.app/user/${selectedUser.id}`);
+        const response = await fetch(`http://192.168.1.2:5000/user/${selectedUser.id}`);
         const data = await response.json();
         if (data.lastOnline) {
           setLastOnline(moment(data.lastOnline).fromNow());
@@ -82,7 +82,7 @@ const Chat_uiPageApp_OtherUsers = ({ route }) => {
     const fetchMessages = async () => {
       try {
         const token = await AsyncStorage.getItem('authtoken');
-        const response = await fetch(`https://chatapp-serveer.vercel.app/messages?receiverId=${id}`, {
+        const response = await fetch(`http://192.168.1.2:5000/messages?receiverId=${id}`, {
           method: 'GET',
           headers: {
             Authorization: `Bearer ${token}`,

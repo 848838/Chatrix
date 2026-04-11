@@ -19,6 +19,7 @@ export default function Login_UserCredentials() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+const [loginLoading, setLoginLoading] = useState(false);
 
   useEffect(() => {
     const checkLoginStatus = async () => {
@@ -55,38 +56,40 @@ export default function Login_UserCredentials() {
   }, []);
 
   const loginHandle = async () => {
-    if (!email || !password) {
-      Alert.alert('Error', 'Please enter both email and password');
-      return;
+  if (!email || !password) {
+    Alert.alert('Error', 'Please enter both email and password');
+    return;
+  }
+
+  try {
+    setLoginLoading(true); // 🔥 start loading
+
+    const response = await axios.post(
+      'http://192.168.1.2:5000/login',
+      { email, password }
+    );
+
+    if (!response.data.user) {
+      throw new Error('User not found in response');
     }
 
-    try {
-      const response = await axios.post('https://chatapp-serveer.vercel.app/login', {
-        email,
-        password,
-      });
+    await AsyncStorage.setItem('authtoken', response.data.token);
+    await AsyncStorage.setItem('userId', response.data.user.id);
 
-      console.log('Login response:', response.data);
+    navigation.reset({
+      index: 0,
+      routes: [{ name: 'Main' }],
+    });
+  } catch (error) {
+    Alert.alert(
+      'Login failed',
+      error.response?.data?.error || 'Invalid email or password'
+    );
+  } finally {
+    setLoginLoading(false); // ✅ stop loading
+  }
+};
 
-      if (!response.data.user) {
-        throw new Error('User not found in response');
-      }
-
-      await AsyncStorage.setItem('authtoken', response.data.token);
-      await AsyncStorage.setItem('userId', response.data.user.id);
-
-      navigation.reset({
-        index: 0,
-        routes: [{ name: 'Main' }],
-      });
-    } catch (error) {
-      console.log('Login failed:', error);
-      Alert.alert(
-        'Login failed',
-        error.response?.data?.error || 'Invalid email or password'
-      );
-    }
-  };
 
   if (isLoading) {
     return (
@@ -183,22 +186,28 @@ export default function Login_UserCredentials() {
           </View>
 
           <View style={{ marginTop: 40 }}>
-            <Pressable onPress={loginHandle} disabled={!email || !password}>
-              <Text
-                style={{
-                  width: 200,
-                  backgroundColor: 'rgb(99, 247, 134)',
-                  marginLeft: 'auto',
-                  marginRight: 'auto',
-                  padding: 10,
-                  textAlign: 'center',
-                  color: 'white',
-                  borderRadius: 5,
-                }}
-              >
-                Login
-              </Text>
-            </Pressable>
+    <Pressable
+  onPress={loginHandle}
+  disabled={!email || !password || loginLoading}
+>
+  <Text
+    style={{
+      width: 200,
+      backgroundColor: loginLoading
+        ? '#A5D6A7'
+        : 'rgb(99, 247, 134)',
+      marginLeft: 'auto',
+      marginRight: 'auto',
+      padding: 10,
+      textAlign: 'center',
+      color: 'white',
+      borderRadius: 5,
+    }}
+  >
+    {loginLoading ? 'Logging in...' : 'Login'}
+  </Text>
+</Pressable>
+
 
             <View style={{ marginTop: 14, alignItems: 'center' }}>
               <Text
